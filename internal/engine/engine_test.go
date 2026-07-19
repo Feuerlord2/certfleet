@@ -119,6 +119,18 @@ type fakeTargetState struct {
 	failVerify bool
 }
 
+func (s *fakeTargetState) deployCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deploys
+}
+
+func (s *fakeTargetState) setFail(deploy, verify bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failDeploy, s.failVerify = deploy, verify
+}
+
 var (
 	fakeTargetsMu sync.Mutex
 	fakeTargets   = map[string]*fakeTargetState{}
@@ -142,10 +154,18 @@ type fakeConn struct{ id string }
 
 func (f *fakeConn) Name() string { return "test" }
 
+// discardTarget absorbs calls from async runner operations that outlive
+// their test (cleanup removes the real state while a deploy is in
+// flight); the owning test has already made its assertions by then.
+var discardTarget = &fakeTargetState{}
+
 func (f *fakeConn) state() *fakeTargetState {
 	fakeTargetsMu.Lock()
 	defer fakeTargetsMu.Unlock()
-	return fakeTargets[f.id]
+	if st, ok := fakeTargets[f.id]; ok {
+		return st
+	}
+	return discardTarget
 }
 
 func (f *fakeConn) Deploy(context.Context, connector.Material) error {
@@ -283,16 +303,16 @@ func TestInitialIssuanceAndIdempotentTicks(t *testing.T) {
 	if !dep.Success || dep.RenewalID == nil {
 		t.Errorf("deployment record = %+v", dep)
 	}
-	if f.target.deploys != 1 {
-		t.Fatalf("deploys = %d, want 1", f.target.deploys)
+	if f.target.deployCount() != 1 {
+		t.Fatalf("deploys = %d, want 1", f.target.deployCount())
 	}
 
 	// Second tick: nothing due, nothing drifted -> no CA call, no deploy.
 	if err := f.eng.RunPass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if f.acme.obtained != 1 || f.target.deploys != 1 {
-		t.Errorf("tick was not idempotent: obtained=%d deploys=%d", f.acme.obtained, f.target.deploys)
+	if f.acme.obtained != 1 || f.target.deployCount() != 1 {
+		t.Errorf("tick was not idempotent: obtained=%d deploys=%d", f.acme.obtained, f.target.deployCount())
 	}
 }
 
@@ -321,8 +341,8 @@ func TestRenewalWhenDue(t *testing.T) {
 	if ren.OldSerial == ren.NewSerial {
 		t.Error("renewal must record distinct old and new serials")
 	}
-	if f.target.deploys != 2 {
-		t.Errorf("deploys = %d, want 2 (new material)", f.target.deploys)
+	if f.target.deployCount() != 2 {
+		t.Errorf("deploys = %d, want 2 (new material)", f.target.deployCount())
 	}
 }
 
@@ -428,7 +448,7 @@ func TestFailedDeployIsRetriedNextTickWithoutReissue(t *testing.T) {
 	f := newFixture(t, false)
 	ctx := context.Background()
 
-	f.target.failDeploy = true
+	f.target.setFail(true, false)
 	if err := f.eng.RunPass(ctx); err == nil {
 		t.Fatal("pass with failing deploy must report an error")
 	}
@@ -440,17 +460,15 @@ func TestFailedDeployIsRetriedNextTickWithoutReissue(t *testing.T) {
 		t.Errorf("deployment record = %+v", dep)
 	}
 
-	f.target.mu.Lock()
-	f.target.failDeploy = false
-	f.target.mu.Unlock()
+	f.target.setFail(false, false)
 	if err := f.eng.RunPass(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if f.acme.obtained != 1 {
 		t.Errorf("obtained = %d; deploy retry must not reissue", f.acme.obtained)
 	}
-	if f.target.deploys != 2 {
-		t.Errorf("deploys = %d, want retry on next tick", f.target.deploys)
+	if f.target.deployCount() != 2 {
+		t.Errorf("deploys = %d, want retry on next tick", f.target.deployCount())
 	}
 	dep, _ = f.st.LatestDeployment("web", "t1")
 	if !dep.Success {
@@ -462,7 +480,7 @@ func TestVerifyFailureRecordedAndRetried(t *testing.T) {
 	f := newFixture(t, true)
 	ctx := context.Background()
 
-	f.target.failVerify = true
+	f.target.setFail(false, true)
 	if err := f.eng.RunPass(ctx); err == nil {
 		t.Fatal("pass with failing verification must report an error")
 	}
@@ -474,9 +492,7 @@ func TestVerifyFailureRecordedAndRetried(t *testing.T) {
 		t.Errorf("deployment record = %+v", dep)
 	}
 
-	f.target.mu.Lock()
-	f.target.failVerify = false
-	f.target.mu.Unlock()
+	f.target.setFail(false, false)
 	if err := f.eng.RunPass(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -502,8 +518,8 @@ func TestDeployCommandForcesConnectorRun(t *testing.T) {
 	if err := f.eng.Deploy(ctx, []string{"web"}); err != nil {
 		t.Fatal(err)
 	}
-	if f.target.deploys != 2 {
-		t.Errorf("deploys = %d; explicit deploy must run the connector even when current", f.target.deploys)
+	if f.target.deployCount() != 2 {
+		t.Errorf("deploys = %d; explicit deploy must run the connector even when current", f.target.deployCount())
 	}
 
 	if err := f.eng.Deploy(ctx, []string{"nosuch"}); err == nil {

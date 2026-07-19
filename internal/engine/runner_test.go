@@ -9,6 +9,24 @@ import (
 	"github.com/feuerlord2/certfleet/internal/store"
 )
 
+// actUntilAccepted retries an action while the runner slot is still held
+// by a previous async operation (the deploy phase runs after the renewal
+// row is finished).
+func actUntilAccepted(t *testing.T, act func() error) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := act()
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, engine.ErrBusy) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // waitForRenewal polls until a finished renewal with the wanted trigger
 // exists, or fails the test.
 func waitForRenewal(t *testing.T, st *store.Store, cert, trigger string) *store.Renewal {
@@ -52,9 +70,7 @@ func TestRunnerRenewNow(t *testing.T) {
 
 	t.Run("cooldown expires with the clock", func(t *testing.T) {
 		f.clock.Advance(11 * time.Minute)
-		if err := r.RenewNow("web"); err != nil {
-			t.Fatalf("after cooldown: %v", err)
-		}
+		actUntilAccepted(t, func() error { return r.RenewNow("web") })
 		ren := waitForRenewal(t, f.st, "web", "manual")
 		if !ren.Success || ren.OldSerial == "" || ren.OldSerial == ren.NewSerial {
 			t.Errorf("manual renewal = %+v", ren)
@@ -98,17 +114,15 @@ func TestRunnerRedeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForRenewal(t, f.st, "web", "initial")
-	before := f.target.deploys
+	before := f.target.deployCount()
 
-	if err := r.Redeploy("web"); err != nil {
-		t.Fatal(err)
-	}
+	actUntilAccepted(t, func() error { return r.Redeploy("web") })
 	deadline := time.Now().Add(5 * time.Second)
-	for f.target.deploys == before && time.Now().Before(deadline) {
+	for f.target.deployCount() == before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if f.target.deploys != before+1 {
-		t.Errorf("deploys = %d, want %d", f.target.deploys, before+1)
+	if f.target.deployCount() != before+1 {
+		t.Errorf("deploys = %d, want %d", f.target.deployCount(), before+1)
 	}
 }
 
