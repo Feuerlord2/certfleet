@@ -1,0 +1,270 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const minimalConfig = `
+state: /tmp/certfleet-test.db
+acme:
+  - name: le
+    directory: https://acme-v02.api.letsencrypt.org/directory
+    email: ops@example.com
+dns:
+  - name: cf
+    provider: cloudflare
+    credentials:
+      CLOUDFLARE_DNS_API_TOKEN: env:TEST_CF_TOKEN
+certificates:
+  - name: web
+    ca: le
+    domains: [example.com, www.example.com]
+    challenge: {type: dns-01, dns: cf}
+    deploy:
+      - connector: local
+        files: {fullchain: /tmp/fc.pem, key: /tmp/key.pem}
+        reload: "true"
+        verify: {address: "127.0.0.1:443"}
+`
+
+func TestParse(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		env     map[string]string
+		wantErr string
+		check   func(t *testing.T, c *Config)
+	}{
+		{
+			name: "minimal valid with defaults",
+			yaml: minimalConfig,
+			env:  map[string]string{"TEST_CF_TOKEN": "x"},
+			check: func(t *testing.T, c *Config) {
+				if c.Renewal.Fraction != DefaultFraction {
+					t.Errorf("fraction = %v, want default %v", c.Renewal.Fraction, DefaultFraction)
+				}
+				if c.Renewal.Jitter.Std() != DefaultJitter {
+					t.Errorf("jitter = %v, want %v", c.Renewal.Jitter.Std(), DefaultJitter)
+				}
+				if c.Renewal.CheckInterval.Std() != DefaultCheckInterval {
+					t.Errorf("check_interval = %v, want %v", c.Renewal.CheckInterval.Std(), DefaultCheckInterval)
+				}
+				cert := c.Certificates[0]
+				if cert.KeyType != "ec256" {
+					t.Errorf("key_type = %q, want ec256 default", cert.KeyType)
+				}
+				tgt := cert.Deploy[0]
+				if tgt.Label != "local[0]" {
+					t.Errorf("target label = %q, want local[0]", tgt.Label)
+				}
+				if tgt.Verify.ServerName != "example.com" {
+					t.Errorf("verify server_name = %q, want first domain", tgt.Verify.ServerName)
+				}
+				if tgt.Verify.Window.Std() != DefaultVerifyWindow {
+					t.Errorf("verify window = %v, want %v", tgt.Verify.Window.Std(), DefaultVerifyWindow)
+				}
+				if len(tgt.Raw) == 0 || !strings.Contains(string(tgt.Raw), "fullchain") {
+					t.Errorf("target raw YAML not captured: %q", tgt.Raw)
+				}
+			},
+		},
+		{
+			name: "explicit renewal settings",
+			yaml: strings.Replace(minimalConfig, "certificates:",
+				"renewal: {fraction: 0.5, jitter: 1h, check_interval: 5m}\ncertificates:", 1),
+			env: map[string]string{"TEST_CF_TOKEN": "x"},
+			check: func(t *testing.T, c *Config) {
+				if c.Renewal.Fraction != 0.5 || c.Renewal.Jitter.Std() != time.Hour || c.Renewal.CheckInterval.Std() != 5*time.Minute {
+					t.Errorf("renewal = %+v", c.Renewal)
+				}
+			},
+		},
+		{
+			name:    "unknown field rejected",
+			yaml:    strings.Replace(minimalConfig, "state:", "stat: /x\nstate:", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: "unknown field",
+		},
+		{
+			name:    "plaintext dns credential rejected",
+			yaml:    strings.Replace(minimalConfig, "env:TEST_CF_TOKEN", "supersecret", 1),
+			wantErr: "plaintext secrets are not allowed",
+		},
+		{
+			name:    "unset env var rejected",
+			yaml:    minimalConfig,
+			env:     map[string]string{},
+			wantErr: "TEST_CF_TOKEN is not set",
+		},
+		{
+			name: "plaintext eab rejected",
+			yaml: strings.Replace(minimalConfig, "email: ops@example.com",
+				"email: ops@example.com\n    eab: {kid: abc, hmac: env:TEST_HMAC}", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x", "TEST_HMAC": "x"},
+			wantErr: "plaintext secrets are not allowed",
+		},
+		{
+			name: "eab with env refs accepted",
+			yaml: strings.Replace(minimalConfig, "email: ops@example.com",
+				"email: ops@example.com\n    eab: {kid: env:TEST_KID, hmac: env:TEST_HMAC}", 1),
+			env: map[string]string{"TEST_CF_TOKEN": "x", "TEST_KID": "k", "TEST_HMAC": "h"},
+			check: func(t *testing.T, c *Config) {
+				if c.ACME[0].EAB == nil || c.ACME[0].EAB.Kid != "env:TEST_KID" {
+					t.Errorf("eab = %+v, want env ref preserved unresolved", c.ACME[0].EAB)
+				}
+			},
+		},
+		{
+			name:    "undefined ca reference",
+			yaml:    strings.Replace(minimalConfig, "ca: le", "ca: nosuch", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: `ca "nosuch" is not defined`,
+		},
+		{
+			name:    "undefined dns reference",
+			yaml:    strings.Replace(minimalConfig, "dns: cf}", "dns: nosuch}", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: `challenge.dns "nosuch" is not defined`,
+		},
+		{
+			name: "duplicate certificate name",
+			yaml: minimalConfig + `
+  - name: web
+    ca: le
+    domains: [other.example.com]
+    challenge: {type: http-01}
+    deploy: [{connector: local}]
+`,
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: `duplicate certificate name "web"`,
+		},
+		{
+			name:    "invalid key type",
+			yaml:    strings.Replace(minimalConfig, "ca: le", "ca: le\n    key_type: dsa1024", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: `key_type "dsa1024"`,
+		},
+		{
+			name:    "invalid duration",
+			yaml:    strings.Replace(minimalConfig, "certificates:", "renewal: {jitter: soon}\ncertificates:", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: `invalid duration "soon"`,
+		},
+		{
+			name:    "missing challenge type",
+			yaml:    strings.Replace(minimalConfig, "challenge: {type: dns-01, dns: cf}", "challenge: {dns: cf}", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: "challenge.type is required",
+		},
+		{
+			name:    "fraction out of range",
+			yaml:    strings.Replace(minimalConfig, "certificates:", "renewal: {fraction: 1.5}\ncertificates:", 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: "renewal.fraction must be between 0 and 1",
+		},
+		{
+			name:    "verify address without port",
+			yaml:    strings.Replace(minimalConfig, `verify: {address: "127.0.0.1:443"}`, `verify: {address: "127.0.0.1"}`, 1),
+			env:     map[string]string{"TEST_CF_TOKEN": "x"},
+			wantErr: "verify.address must be host:port",
+		},
+		{
+			name: "named target label",
+			yaml: strings.Replace(minimalConfig, "- connector: local", "- connector: local\n        name: lb1", 1),
+			env:  map[string]string{"TEST_CF_TOKEN": "x"},
+			check: func(t *testing.T, c *Config) {
+				if got := c.Certificates[0].Deploy[0].Label; got != "lb1" {
+					t.Errorf("label = %q, want lb1", got)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := parse("certfleet.yaml", []byte(tt.yaml), nil)
+			if tt.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tt.wantErr)
+				}
+				if !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.check != nil {
+				tt.check(t, cfg)
+			}
+		})
+	}
+}
+
+func TestLoadWithDropins(t *testing.T) {
+	t.Setenv("TEST_CF_TOKEN", "x")
+	dir := t.TempDir()
+	main := filepath.Join(dir, "certfleet.yaml")
+	if err := os.WriteFile(main, []byte(minimalConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, DropinDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dropin := `
+certificates:
+  - name: mail
+    ca: le
+    domains: [mail.example.com]
+    challenge: {type: http-01}
+    deploy:
+      - connector: local
+        files: {fullchain: /tmp/mail.pem, key: /tmp/mail.key}
+`
+	if err := os.WriteFile(filepath.Join(dir, DropinDir, "mail.yaml"), []byte(dropin), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(main)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.Certificates) != 2 {
+		t.Fatalf("got %d certificates, want 2 (main + dropin)", len(cfg.Certificates))
+	}
+	if _, ok := cfg.Certificate("mail"); !ok {
+		t.Errorf("dropin certificate %q not loaded", "mail")
+	}
+}
+
+func TestEnvValue(t *testing.T) {
+	t.Setenv("TEST_SECRET", "value")
+	tests := []struct {
+		ref     string
+		want    string
+		wantErr bool
+	}{
+		{"env:TEST_SECRET", "value", false},
+		{"env:TEST_UNSET_VAR", "", true},
+		{"plaintext", "", true},
+		{"env:", "", true},
+		{"env:1BAD", "", true},
+	}
+	for _, tt := range tests {
+		got, err := EnvValue(tt.ref)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("EnvValue(%q) error = %v, wantErr %v", tt.ref, err, tt.wantErr)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("EnvValue(%q) = %q, want %q", tt.ref, got, tt.want)
+		}
+	}
+}
