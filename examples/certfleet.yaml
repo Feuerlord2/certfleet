@@ -1,0 +1,70 @@
+# Example certfleet configuration.
+# Secrets are env:NAME references resolved from the process environment
+# (e.g. systemd EnvironmentFile=/etc/certfleet/env). Plaintext secrets in
+# this file are rejected at startup.
+
+state: /var/lib/certfleet/state.db
+
+acme:
+  - name: letsencrypt
+    directory: https://acme-v02.api.letsencrypt.org/directory
+    email: ops@example.com
+  # Enterprise CA with External Account Binding (HARICA, Sectigo, ...):
+  - name: harica
+    directory: https://acme.harica.gr/acme/directory
+    email: ops@example.com
+    eab:
+      kid: env:HARICA_EAB_KID
+      hmac: env:HARICA_EAB_HMAC
+
+dns:
+  - name: cf
+    provider: cloudflare              # lego provider code, see lego docs
+    credentials:
+      # left side: the env var lego expects; right side: where certfleet
+      # reads it from. Use the same name to pass a variable through as-is.
+      CLOUDFLARE_DNS_API_TOKEN: env:CF_API_TOKEN
+
+renewal:
+  fraction: 0.3333      # without ARI: renew when 1/3 of lifetime remains
+  jitter: 8h            # random spread, so a fleet does not renew at once
+  check_interval: 1h    # daemon tick; each tick is idempotent
+
+certificates:
+  - name: edge-lb
+    ca: letsencrypt
+    domains: [example.com, www.example.com]
+    key_type: ec256
+    challenge: {type: dns-01, dns: cf}
+    deploy:
+      # HAProxy on a remote host: one combined PEM (cert+chain+key),
+      # copied over SFTP, strict host key checking.
+      - connector: ssh
+        name: lb1
+        host: lb1.internal
+        user: certdeploy
+        key_file: /etc/certfleet/id_ed25519
+        known_hosts: /etc/certfleet/known_hosts
+        # or pin the host key directly:
+        # host_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..."
+        files:
+          bundle: /etc/haproxy/certs/edge-lb.pem
+        reload: systemctl reload haproxy
+        verify:
+          address: "example.com:443"   # SNI defaults to the first domain
+          window: 30s
+
+  - name: intranet
+    ca: harica
+    domains: [intranet.example.com]
+    challenge: {type: http-01}         # listen: ":80" is the default
+    deploy:
+      # nginx on this host: separate fullchain and key files.
+      - connector: local
+        files:
+          fullchain: /etc/nginx/certs/intranet.pem
+          key: /etc/nginx/certs/intranet.key
+        reload: systemctl reload nginx
+        verify:
+          address: "127.0.0.1:443"
+          server_name: intranet.example.com

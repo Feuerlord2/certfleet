@@ -1,0 +1,28 @@
+# Example systemd unit for the certfleet daemon.
+# Alternative for cron users: run "certfleet renew" hourly instead;
+# the process lock keeps overlapping runs from interfering.
+
+[Unit]
+Description=certfleet ACME certificate orchestrator
+Documentation=https://github.com/feuerlord2/certfleet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/certfleet daemon -config /etc/certfleet/certfleet.yaml
+# DNS credentials and EAB secrets referenced as env: in the config:
+EnvironmentFile=/etc/certfleet/env
+Restart=on-failure
+RestartSec=30
+# certfleet finishes the in-flight operation on SIGTERM before exiting.
+TimeoutStopSec=120
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+# Note: ProtectSystem=full would make /etc read-only, which breaks local
+# deploy targets like /etc/nginx/certs. Enable it only if all targets are
+# remote (ssh connector).
+
+[Install]
+WantedBy=multi-user.target
