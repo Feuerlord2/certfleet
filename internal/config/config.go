@@ -22,8 +22,6 @@ const (
 	DefaultFraction      = 1.0 / 3.0
 	DefaultJitter        = 8 * time.Hour
 	DefaultCheckInterval = time.Hour
-	DefaultVerifyWindow  = 30 * time.Second
-	DefaultVerifyPause   = 3 * time.Second
 	DropinDir            = "certs.d"
 )
 
@@ -237,17 +235,6 @@ func (c *Config) applyDefaults() {
 				t.Label = t.Name
 			} else {
 				t.Label = fmt.Sprintf("%s[%d]", t.Connector, j)
-			}
-			if t.Verify.Address != "" {
-				if t.Verify.Window == 0 {
-					t.Verify.Window = Duration(DefaultVerifyWindow)
-				}
-				if t.Verify.Interval == 0 {
-					t.Verify.Interval = Duration(DefaultVerifyPause)
-				}
-				if t.Verify.ServerName == "" && len(cert.Domains) > 0 {
-					t.Verify.ServerName = cert.Domains[0]
-				}
 			}
 		}
 	}

@@ -61,12 +61,6 @@ func TestParse(t *testing.T) {
 				if tgt.Label != "local[0]" {
 					t.Errorf("target label = %q, want local[0]", tgt.Label)
 				}
-				if tgt.Verify.ServerName != "example.com" {
-					t.Errorf("verify server_name = %q, want first domain", tgt.Verify.ServerName)
-				}
-				if tgt.Verify.Window.Std() != DefaultVerifyWindow {
-					t.Errorf("verify window = %v, want %v", tgt.Verify.Window.Std(), DefaultVerifyWindow)
-				}
 				if len(tgt.Raw) == 0 || !strings.Contains(string(tgt.Raw), "fullchain") {
 					t.Errorf("target raw YAML not captured: %q", tgt.Raw)
 				}
