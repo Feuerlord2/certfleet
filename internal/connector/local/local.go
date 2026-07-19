@@ -142,7 +142,9 @@ func (l *Local) reload(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, l.cfg.ReloadTimeout.Std())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", l.cfg.Reload)
+	// Running the operator's configured reload command is the connector's
+	// purpose; the config file is trusted operator input.
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", l.cfg.Reload) // #nosec G204 -- operator-configured command
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("reload command failed: %w: %s", err, tail(out, 512))

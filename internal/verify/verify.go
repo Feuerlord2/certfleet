@@ -64,9 +64,11 @@ func attemptOnce(ctx context.Context, p Params, want [sha256.Size]byte) error {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(p.DialTimeout))
 
+	// The probe asserts identity by SHA-256 fingerprint below, not chain
+	// trust; targets may serve chains the local system does not trust.
 	tlsConn := tls.Client(conn, &tls.Config{
 		ServerName:         p.ServerName,
-		InsecureSkipVerify: true, // identity is checked by fingerprint below
+		InsecureSkipVerify: true, // #nosec G402 -- identity checked by fingerprint
 	})
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return fmt.Errorf("TLS handshake with %s: %w", p.Address, err)

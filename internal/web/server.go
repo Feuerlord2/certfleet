@@ -130,7 +130,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	s.log.Info("web UI listening", "addr", ln.Addr().String(), "tls", s.cfg.TLSEnabled())
 
 	done := make(chan struct{})
-	go func() {
+	go func() { // #nosec G118 -- shutdown must outlive the canceled serve context
 		defer close(done)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)

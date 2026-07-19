@@ -68,7 +68,9 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, opts ...Option) 
 		cfg: cfg,
 		st:  st,
 		log: log,
-		rnd: rand.New(rand.NewPCG(
+		// Scheduling jitter, not security randomness; seeded from
+		// crypto/rand and injectable for table tests.
+		rnd: rand.New(rand.NewPCG( // #nosec G404 -- non-cryptographic jitter
 			binary.LittleEndian.Uint64(seed[:8]),
 			binary.LittleEndian.Uint64(seed[8:]))),
 		now:     time.Now,

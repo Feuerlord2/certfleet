@@ -44,7 +44,7 @@ func peerIP(r *http.Request) string {
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is deliberately conditional, see below
 		Name:     sessionCookie,
 		Value:    token,
 		Path:     "/",
