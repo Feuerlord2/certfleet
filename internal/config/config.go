@@ -158,6 +158,10 @@ func (d Duration) Std() time.Duration { return time.Duration(d) }
 
 var envRefPattern = regexp.MustCompile(`^env:([A-Za-z_][A-Za-z0-9_]*)$`)
 
+// certNamePattern keeps certificate names safe for use as drop-in file
+// names and URL path segments.
+var certNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
 // EnvValue resolves an env:NAME reference to the variable's value.
 func EnvValue(ref string) (string, error) {
 	m := envRefPattern.FindStringSubmatch(ref)
@@ -374,6 +378,8 @@ func (c *Config) validate() error {
 		case name == "":
 			add("certificates[%d]: name is required", i)
 			name = fmt.Sprintf("certificates[%d]", i)
+		case !certNamePattern.MatchString(cert.Name):
+			add("certificates[%d]: name %q must contain only letters, digits, dot, underscore, hyphen", i, cert.Name)
 		case certNames[cert.Name]:
 			add("certificates[%d]: duplicate certificate name %q", i, cert.Name)
 		default:

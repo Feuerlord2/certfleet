@@ -1,0 +1,31 @@
+{{template "head" .}}
+{{with .Data}}
+<section class="summary">
+  <span class="stat">{{.Total}} certificates</span>
+  <span class="stat ok">{{.HealthyN}} healthy</span>
+  <span class="stat {{if .ProblemN}}bad{{end}}">{{.ProblemN}} problems</span>
+  <span class="stat">next renewal: {{.NextRenewal}}</span>
+</section>
+<table>
+  <thead>
+    <tr><th>Name</th><th>Domains</th><th>CA</th><th>Serial</th><th>Expires</th><th>Renew at</th><th>Targets</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    {{range .Certs}}
+    <tr>
+      <td><a href="/certs/{{.Name}}">{{.Name}}</a></td>
+      <td>{{.Domains}}</td>
+      <td>{{.CA}}</td>
+      <td class="mono">{{.Serial}}</td>
+      <td>{{.Expires}}{{if ne .ExpiresIn "-"}} ({{.ExpiresIn}}){{end}}</td>
+      <td>{{.RenewAt}}</td>
+      <td>{{.TargetsCurrent}}/{{.TargetsTotal}} current</td>
+      <td>{{if .Healthy}}<span class="ok">OK</span>{{else}}<span class="bad">{{.Problem}}</span>{{end}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="8">No certificates configured.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}
+{{template "foot" .}}

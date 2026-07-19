@@ -1,0 +1,28 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/refresh.js" defer></script>
+</head>
+<body{{if .Refresh}} data-refresh="1"{{end}}>
+<header>
+  <a class="brand" href="/">certfleet</a>
+  {{if .CSRF}}
+  <form method="post" action="/logout" class="logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit">Log out</button>
+  </form>
+  {{end}}
+</header>
+{{if .Flash}}<p class="flash">{{.Flash}}</p>{{end}}
+<main>
+{{end}}
+
+{{define "foot"}}
+</main>
+</body>
+</html>
+{{end}}

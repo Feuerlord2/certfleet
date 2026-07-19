@@ -1,0 +1,54 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 15px/1.5 system-ui, sans-serif;
+  background: Canvas;
+  color: CanvasText;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.6rem 1.2rem;
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 20%, Canvas);
+}
+.brand { font-weight: 700; text-decoration: none; color: inherit; }
+main { padding: 1.2rem; max-width: 75rem; margin: 0 auto; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.1rem; margin-top: 2rem; }
+table { border-collapse: collapse; width: 100%; margin-top: 0.6rem; }
+th, td {
+  text-align: left;
+  padding: 0.35rem 0.7rem;
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
+  vertical-align: top;
+}
+th { font-weight: 600; }
+.mono { font-family: ui-monospace, monospace; font-size: 0.85em; }
+.ok { color: #2e7d32; }
+.bad { color: #c62828; font-weight: 600; }
+.summary { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.stat { font-weight: 600; }
+.flash {
+  margin: 0.8rem 1.2rem 0;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid color-mix(in srgb, CanvasText 25%, Canvas);
+  border-radius: 4px;
+}
+.problems { padding-left: 1.2rem; }
+.actions { display: flex; gap: 0.8rem; margin: 1rem 0; }
+button {
+  font: inherit;
+  padding: 0.3rem 0.9rem;
+  cursor: pointer;
+}
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1.2rem; }
+dt { font-weight: 600; }
+dd { margin: 0; }
+.domain { margin-right: 0.5rem; }
+.login { max-width: 20rem; margin: 4rem auto; }
+.login form { display: flex; flex-direction: column; gap: 0.6rem; }
+.login input { font: inherit; padding: 0.4rem; }
+.error { color: #c62828; }
+.logout button { padding: 0.2rem 0.7rem; }

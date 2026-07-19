@@ -1,0 +1,89 @@
+{{template "head" .}}
+{{with .Data}}
+<h1>{{.Name}}</h1>
+{{if .Problems}}
+<ul class="problems">
+  {{range .Problems}}<li class="bad">{{.}}</li>{{end}}
+</ul>
+{{end}}
+
+<section class="actions">
+  <form method="post" action="/certs/{{.Name}}/renew">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <button type="submit">Renew now</button>
+  </form>
+  <form method="post" action="/certs/{{.Name}}/deploy">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <button type="submit">Redeploy</button>
+  </form>
+</section>
+
+<dl>
+  <dt>CA</dt><dd>{{.CA}}</dd>
+  <dt>Domains</dt><dd>{{range .DomainList}}<span class="domain">{{.}}</span> {{end}}</dd>
+  <dt>Serial</dt><dd class="mono">{{.Serial}}</dd>
+  <dt>Expires</dt><dd>{{.Expires}}{{if ne .ExpiresIn "-"}} ({{.ExpiresIn}}){{end}}</dd>
+  <dt>Renew at</dt><dd>{{.RenewAt}}</dd>
+  <dt>ARI window</dt><dd>{{.ARIState}}</dd>
+  <dt>ARI next check</dt><dd>{{.ARINextCheck}}</dd>
+  <dt>Last renewal</dt><dd>{{if .LastRenewal}}{{.LastRenewal}}{{else}}-{{end}}</dd>
+</dl>
+
+<h2>Deploy targets</h2>
+<table>
+  <thead><tr><th>Target</th><th>Connector</th><th>State</th><th>Verified</th><th>Last attempt</th><th>Error</th></tr></thead>
+  <tbody>
+    {{range .Targets}}
+    <tr>
+      <td>{{.Label}}</td>
+      <td>{{.Connector}}</td>
+      <td>{{if .Current}}<span class="ok">current</span>{{else}}<span class="bad">not current</span>{{end}}</td>
+      <td>{{if .Verified}}yes{{else}}no{{end}}</td>
+      <td>{{.When}}</td>
+      <td>{{.Error}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6">No deploy targets configured.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+
+<h2>Renewal history</h2>
+<table>
+  <thead><tr><th>Started</th><th>Trigger</th><th>Result</th><th>New serial</th><th>New expiry</th><th>Error</th></tr></thead>
+  <tbody>
+    {{range .Renewals}}
+    <tr>
+      <td>{{.Started}}</td>
+      <td>{{.Trigger}}</td>
+      <td>{{if .Pending}}running{{else if .Success}}<span class="ok">ok</span>{{else}}<span class="bad">failed</span>{{end}}</td>
+      <td class="mono">{{.Serial}}</td>
+      <td>{{.NotAfter}}</td>
+      <td>{{.Error}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6">No renewals recorded.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+
+<h2>Deployment history</h2>
+<table>
+  <thead><tr><th>Started</th><th>Target</th><th>Connector</th><th>Result</th><th>Verified</th><th>Error</th></tr></thead>
+  <tbody>
+    {{range .Deployments}}
+    <tr>
+      <td>{{.Started}}</td>
+      <td>{{.Target}}</td>
+      <td>{{.Connector}}</td>
+      <td>{{if .Success}}<span class="ok">ok</span>{{else}}<span class="bad">failed</span>{{end}}</td>
+      <td>{{if .Verified}}yes{{else}}no{{end}}</td>
+      <td>{{.Error}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6">No deployments recorded.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}
+{{template "foot" .}}

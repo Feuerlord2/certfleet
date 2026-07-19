@@ -1,0 +1,11 @@
+{{template "head" .}}
+<section class="login">
+  <h1>certfleet</h1>
+  {{with .Data}}{{if .Error}}<p class="error">{{.Error}}</p>{{end}}{{end}}
+  <form method="post" action="/login">
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autofocus autocomplete="current-password">
+    <button type="submit">Log in</button>
+  </form>
+</section>
+{{template "foot" .}}
