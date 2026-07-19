@@ -1,0 +1,16 @@
+# End-to-end ACME test environment: letsencrypt/pebble, a small ACME
+# server made for client testing. PEBBLE_VA_ALWAYS_VALID short-circuits
+# challenge validation, so the tests exercise the real ACME protocol flow
+# (account registration, orders, finalize, download, ARI) without DNS or
+# routable HTTP; challenge solving itself is covered by unit tests.
+services:
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:latest
+    command: -config test/config/pebble-config.json -strict
+    environment:
+      PEBBLE_VA_ALWAYS_VALID: "1"   # skip challenge validation
+      PEBBLE_VA_NOSLEEP: "1"        # no artificial delays
+      PEBBLE_WFE_NONCEREJECT: "0"   # deterministic runs (default rejects 5%)
+    ports:
+      - "14000:14000"   # ACME directory: https://localhost:14000/dir
+      - "15000:15000"   # management interface
