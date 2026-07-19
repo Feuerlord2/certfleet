@@ -6,8 +6,9 @@ it in the same commit as any change that alters a recorded decision.
 ## Dependencies
 
 Direct dependencies are limited to: lego/v4, goccy/go-yaml, modernc.org/sqlite,
-golang.org/x/crypto, pkg/sftp (v1). Do not add anything else without asking the
-maintainer first and recording the justification in ARCHITECTURE.md.
+golang.org/x/crypto, golang.org/x/term, pkg/sftp (v1). Do not add anything else
+without asking the maintainer first and recording the justification in
+ARCHITECTURE.md.
 
 ## Code
 
@@ -19,6 +20,10 @@ maintainer first and recording the justification in ARCHITECTURE.md.
   comments, no section banners, no restating what the next line does.
 - Key material is never logged, never in error strings. Private key files are
   written 0600. New private key on every renewal.
+- The web UI observes and triggers, nothing more: no config editing, no
+  secret display, no file-path or shell-affecting input. Template view
+  models must not contain byte slices or PEM; the route-walk test enforces
+  this.
 - SSH host key verification is strict and mandatory. Never add an
   InsecureIgnoreHostKey path, not even behind a flag or for tests.
 - File deployment writes are atomic (temp file + rename + fsync) and
