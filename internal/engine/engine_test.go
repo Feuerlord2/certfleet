@@ -57,12 +57,19 @@ type fakeACME struct {
 	ri        *certificate.RenewalInfoResponse
 	riErr     error
 	obtainErr error
+	block     chan struct{} // when set, Obtain waits until it is closed
 }
 
 func (f *fakeACME) SetupDNS01(*config.DNSProvider) error { return nil }
 func (f *fakeACME) SetupHTTP01(string) error             { return nil }
 
 func (f *fakeACME) Obtain(domains []string, keyType, replacesCertID string) (*acmeclient.Issued, error) {
+	f.mu.Lock()
+	block := f.block
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.obtainErr != nil {

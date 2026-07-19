@@ -194,6 +194,6 @@ func (a *app) cmdDaemon(args []string) int {
 		if len(names) > 0 {
 			return fmt.Errorf("daemon takes no arguments")
 		}
-		return e.Daemon(ctx)
+		return engine.NewRunner(e, 0).Daemon(ctx)
 	})
 }

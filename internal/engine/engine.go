@@ -450,25 +450,26 @@ func (e *Engine) deployOne(ctx context.Context, cc *config.Certificate, t *confi
 	return opErr
 }
 
-// Daemon runs RunPass on a ticker until the context is canceled. The
-// in-flight certificate operation finishes before the loop exits.
-func (e *Engine) Daemon(ctx context.Context) error {
-	interval := e.cfg.Renewal.CheckInterval.Std()
-	e.log.Info("daemon started", "check_interval", interval, "certificates", len(e.cfg.Certificates))
-	if err := e.RunPass(ctx); err != nil {
-		e.log.Error("pass finished with errors", "err", err)
+// ForceRenew obtains a new certificate immediately, regardless of
+// schedule, and converges its deployments. It backs the web UI's
+// "renew now"; the audit trail records the trigger as manual.
+func (e *Engine) ForceRenew(ctx context.Context, name string) error {
+	cc, ok := e.cfg.Certificate(name)
+	if !ok {
+		return fmt.Errorf("%q: %w", name, ErrUnknownCertificate)
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			e.log.Info("daemon stopped")
-			return nil
-		case <-ticker.C:
-			if err := e.RunPass(ctx); err != nil {
-				e.log.Error("pass finished with errors", "err", err)
-			}
-		}
+	if err := e.st.EnsureCertificate(cc.Name, cc.CA, cc.Domains, cc.KeyType); err != nil {
+		return err
 	}
+	rec, err := e.st.GetCertificate(cc.Name)
+	if err != nil {
+		return err
+	}
+	trigger := "manual"
+	if !rec.Issued() {
+		trigger = "initial"
+	}
+	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opTimeout)
+	defer cancel()
+	return e.issue(opCtx, cc, rec, trigger)
 }
