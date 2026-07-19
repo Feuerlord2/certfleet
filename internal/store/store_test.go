@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -130,6 +131,90 @@ func TestCertificateLifecycle(t *testing.T) {
 
 	if err := s.SaveIssued("nosuch", nil, nil, nil, "", nb, na); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SaveIssued on unknown cert = %v, want ErrNotFound", err)
+	}
+}
+
+func TestWALSidecarPermissions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Force writes so the -wal and -shm sidecars exist; they carry the
+	// same key material as the main file and must be equally restricted.
+	if err := s.EnsureCertificate("web", "le", []string{"example.com"}, "ec256"); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		fi, err := os.Stat(path + suffix)
+		if err != nil {
+			t.Fatalf("state.db%s: %v (WAL sidecars must exist after a write)", suffix, err)
+		}
+		if got := fi.Mode().Perm(); got != 0o600 {
+			t.Errorf("state.db%s mode = %o, want 0600", suffix, got)
+		}
+	}
+}
+
+func TestListHistories(t *testing.T) {
+	s := openTestStore(t)
+	if err := s.EnsureCertificate("web", "le", []string{"example.com"}, "ec256"); err != nil {
+		t.Fatal(err)
+	}
+
+	renewals, err := s.ListRenewals("web", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(renewals) != 0 {
+		t.Fatalf("empty store: %d renewals", len(renewals))
+	}
+
+	for i := 0; i < 5; i++ {
+		id, err := s.StartRenewal("web", "due", fmt.Sprintf("old%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRenewal(id, i%2 == 0, "", fmt.Sprintf("new%d", i), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordDeployment(&Deployment{
+			RenewalID: &id, CertName: "web", Target: "t1", Connector: "test",
+			StartedAt: time.Now().UTC(), Success: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	renewals, err = s.ListRenewals("web", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(renewals) != 3 {
+		t.Fatalf("got %d renewals, want limit 3", len(renewals))
+	}
+	if renewals[0].NewSerial != "new4" || renewals[2].NewSerial != "new2" {
+		t.Errorf("renewals not newest-first: %s, %s", renewals[0].NewSerial, renewals[2].NewSerial)
+	}
+
+	deps, err := s.ListDeployments("web", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deps) != 5 {
+		t.Fatalf("got %d deployments, want 5", len(deps))
+	}
+	if deps[0].ID < deps[4].ID {
+		t.Error("deployments not newest-first")
+	}
+	if deps[0].RenewalID == nil {
+		t.Error("renewal linkage lost")
+	}
+
+	if _, err := s.ListRenewals("nosuch", 10); err != nil {
+		t.Errorf("unknown cert must list empty, not error: %v", err)
 	}
 }
 

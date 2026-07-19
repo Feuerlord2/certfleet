@@ -426,21 +426,95 @@ func (s *Store) RecordDeployment(d *Deployment) error {
 // LatestDeployment returns the most recent deployment record for a
 // certificate/target pair, or ErrNotFound.
 func (s *Store) LatestDeployment(certName, target string) (*Deployment, error) {
+	row := s.db.QueryRow(`
+		SELECT id, renewal_id, cert_name, target, connector, started_at, finished_at,
+		       success, error, verified, verify_error, leaf_sha256
+		FROM deployments WHERE cert_name = ? AND target = ?
+		ORDER BY id DESC LIMIT 1`, certName, target)
+	d, err := scanDeployment(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return d, err
+}
+
+// ListRenewals returns up to limit renewal records for a certificate,
+// newest first.
+func (s *Store) ListRenewals(certName string, limit int) ([]*Renewal, error) {
+	rows, err := s.db.Query(`
+		SELECT id, cert_name, trigger_kind, started_at, finished_at, success, error,
+		       old_serial, new_serial, new_not_after
+		FROM renewals WHERE cert_name = ?
+		ORDER BY id DESC LIMIT ?`, certName, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Renewal
+	for rows.Next() {
+		r, err := scanRenewal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListDeployments returns up to limit deployment records for a
+// certificate across all targets, newest first.
+func (s *Store) ListDeployments(certName string, limit int) ([]*Deployment, error) {
+	rows, err := s.db.Query(`
+		SELECT id, renewal_id, cert_name, target, connector, started_at, finished_at,
+		       success, error, verified, verify_error, leaf_sha256
+		FROM deployments WHERE cert_name = ?
+		ORDER BY id DESC LIMIT ?`, certName, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Deployment
+	for rows.Next() {
+		d, err := scanDeployment(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func scanRenewal(row scanner) (*Renewal, error) {
+	r := &Renewal{}
+	var startedAt string
+	var finishedAt, newNotAfter sql.NullString
+	var success int
+	err := row.Scan(&r.ID, &r.CertName, &r.Trigger, &startedAt, &finishedAt, &success, &r.Error,
+		&r.OldSerial, &r.NewSerial, &newNotAfter)
+	if err != nil {
+		return nil, err
+	}
+	if r.StartedAt, err = parseTime(startedAt); err != nil {
+		return nil, err
+	}
+	if r.FinishedAt, err = parseTimePtr(finishedAt); err != nil {
+		return nil, err
+	}
+	if r.NewNotAfter, err = parseTimePtr(newNotAfter); err != nil {
+		return nil, err
+	}
+	r.Success = success != 0
+	return r, nil
+}
+
+func scanDeployment(row scanner) (*Deployment, error) {
 	d := &Deployment{}
 	var renewalID sql.NullInt64
 	var startedAt string
 	var finishedAt sql.NullString
 	var success, verified int
-	err := s.db.QueryRow(`
-		SELECT id, renewal_id, cert_name, target, connector, started_at, finished_at,
-		       success, error, verified, verify_error, leaf_sha256
-		FROM deployments WHERE cert_name = ? AND target = ?
-		ORDER BY id DESC LIMIT 1`, certName, target).
-		Scan(&d.ID, &renewalID, &d.CertName, &d.Target, &d.Connector, &startedAt, &finishedAt,
-			&success, &d.Error, &verified, &d.VerifyError, &d.LeafSHA256)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+	err := row.Scan(&d.ID, &renewalID, &d.CertName, &d.Target, &d.Connector, &startedAt, &finishedAt,
+		&success, &d.Error, &verified, &d.VerifyError, &d.LeafSHA256)
 	if err != nil {
 		return nil, err
 	}
@@ -461,34 +535,16 @@ func (s *Store) LatestDeployment(certName, target string) (*Deployment, error) {
 // LatestRenewal returns the most recent renewal record for a certificate,
 // or ErrNotFound.
 func (s *Store) LatestRenewal(certName string) (*Renewal, error) {
-	r := &Renewal{}
-	var startedAt string
-	var finishedAt, newNotAfter sql.NullString
-	var success int
-	err := s.db.QueryRow(`
+	row := s.db.QueryRow(`
 		SELECT id, cert_name, trigger_kind, started_at, finished_at, success, error,
 		       old_serial, new_serial, new_not_after
 		FROM renewals WHERE cert_name = ?
-		ORDER BY id DESC LIMIT 1`, certName).
-		Scan(&r.ID, &r.CertName, &r.Trigger, &startedAt, &finishedAt, &success, &r.Error,
-			&r.OldSerial, &r.NewSerial, &newNotAfter)
+		ORDER BY id DESC LIMIT 1`, certName)
+	r, err := scanRenewal(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	if err != nil {
-		return nil, err
-	}
-	if r.StartedAt, err = parseTime(startedAt); err != nil {
-		return nil, err
-	}
-	if r.FinishedAt, err = parseTimePtr(finishedAt); err != nil {
-		return nil, err
-	}
-	if r.NewNotAfter, err = parseTimePtr(newNotAfter); err != nil {
-		return nil, err
-	}
-	r.Success = success != 0
-	return r, nil
+	return r, err
 }
 
 func boolInt(b bool) int {
