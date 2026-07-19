@@ -1,6 +1,21 @@
-# Example systemd unit for the certfleet daemon.
-# Alternative for cron users: run "certfleet renew" hourly instead;
-# the process lock keeps overlapping runs from interfering.
+# Hardened systemd unit for the certfleet daemon.
+#
+# This unit assumes certfleet runs as its own user and deploys either to
+# remote hosts (ssh connector) or to local paths writable by that user.
+# Setup:
+#   useradd --system --home /var/lib/certfleet --shell /usr/sbin/nologin certfleet
+#   install -d -o certfleet -g certfleet -m 0700 /var/lib/certfleet
+#   install -d -o root -g certfleet -m 0750 /etc/certfleet
+#
+# Local-connector targets must be listed in ReadWritePaths and writable
+# by the certfleet user. NoNewPrivileges forbids sudo-style reload
+# commands; prefer reload mechanisms the certfleet user can perform, or
+# a systemd path unit on the deployed files that reloads the service.
+# If you must run a privileged local reload, this unit's User= and
+# NoNewPrivileges= lines are the ones to relax - do it consciously.
+#
+# Cron alternative: run "certfleet renew" hourly; the process lock keeps
+# overlapping runs from interfering.
 
 [Unit]
 Description=certfleet ACME certificate orchestrator
@@ -10,19 +25,59 @@ Wants=network-online.target
 
 [Service]
 Type=exec
+User=certfleet
+Group=certfleet
 ExecStart=/usr/local/bin/certfleet daemon -config /etc/certfleet/certfleet.yaml
 # DNS credentials and EAB secrets referenced as env: in the config:
-EnvironmentFile=/etc/certfleet/env
+EnvironmentFile=-/etc/certfleet/env
 Restart=on-failure
 RestartSec=30
 # certfleet finishes the in-flight operation on SIGTERM before exiting.
 TimeoutStopSec=120
+UMask=0077
 
-NoNewPrivileges=yes
-PrivateTmp=yes
-# Note: ProtectSystem=full would make /etc read-only, which breaks local
-# deploy targets like /etc/nginx/certs. Enable it only if all targets are
-# remote (ssh connector).
+# Filesystem
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/certfleet
+# Add every local-connector target directory and the web UI cert
+# directory here, e.g.:
+# ReadWritePaths=/var/lib/certfleet /etc/certfleet/ui /srv/nginx/certs
+
+# Privileges
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+
+# Kernel and namespaces
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+MemoryDenyWriteExecute=true
+
+# Network: ACME + SSH + web UI need inet; AF_UNIX for syslog/journal.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressAllow=any
+
+# Syscalls
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+
+# Misc
+PrivateDevices=true
+DevicePolicy=closed
+RemoveIPC=true
 
 [Install]
 WantedBy=multi-user.target
