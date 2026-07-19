@@ -20,6 +20,7 @@ import (
 	"github.com/go-acme/lego/v4/acme/api"
 	"github.com/go-acme/lego/v4/certcrypto"
 	"github.com/go-acme/lego/v4/certificate"
+	"github.com/go-acme/lego/v4/challenge"
 	"github.com/go-acme/lego/v4/challenge/http01"
 	"github.com/go-acme/lego/v4/lego"
 	"github.com/go-acme/lego/v4/providers/dns"
@@ -155,6 +156,9 @@ func (c *Client) SetupDNS01(prov *config.DNSProvider) error {
 	if err != nil {
 		return fmt.Errorf("dns provider %q (%s): %w", prov.Name, prov.Provider, err)
 	}
+	// One challenge type at a time: certificates on the same CA may use
+	// different challenges, and a leftover solver must not win.
+	c.lego.Challenge.Remove(challenge.HTTP01)
 	return c.lego.Challenge.SetDNS01Provider(p)
 }
 
@@ -169,6 +173,7 @@ func (c *Client) SetupHTTP01(listen string) error {
 			return fmt.Errorf("http-01 listen %q must be host:port or :port: %w", listen, err)
 		}
 	}
+	c.lego.Challenge.Remove(challenge.DNS01)
 	return c.lego.Challenge.SetHTTP01Provider(http01.NewProviderServer(iface, port))
 }
 

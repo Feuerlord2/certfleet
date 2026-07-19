@@ -91,13 +91,13 @@ type errPlain struct{}
 func (errPlain) Error() string { return "acme: error: 400 :: rateLimited" }
 
 func TestARICertID(t *testing.T) {
-	// MakeARICertID needs an Authority Key Identifier; self-signed test
-	// certs from testkit do not carry one, so an error is expected.
 	_, _, leaf := testkit.SelfSigned(t, "example.com")
-	if _, err := ARICertID(leaf); err == nil {
-		t.Skip("test cert unexpectedly has an AKI; nothing to assert")
+	id, err := ARICertID(leaf)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := ARICertID(leaf); err != nil && !strings.Contains(strings.ToLower(err.Error()), "key") {
-		t.Logf("ARICertID error (expected, no AKI): %v", err)
+	// RFC 9773 section 4.1: base64url(AKI).base64url(serial), unpadded.
+	if !strings.Contains(id, ".") || strings.Contains(id, "=") {
+		t.Errorf("cert ID %q does not look like an RFC 9773 identifier", id)
 	}
 }

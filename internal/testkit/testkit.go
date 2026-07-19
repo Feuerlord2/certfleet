@@ -19,6 +19,14 @@ import (
 // and returns cert PEM, key PEM, and the parsed certificate.
 func SelfSigned(t *testing.T, dnsNames ...string) (certPEM, keyPEM []byte, leaf *x509.Certificate) {
 	t.Helper()
+	return SelfSignedValidity(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour), dnsNames...)
+}
+
+// SelfSignedValidity is SelfSigned with explicit notBefore/notAfter. The
+// certificates carry key identifiers so RFC 9773 ARI cert IDs can be
+// built from them.
+func SelfSignedValidity(t *testing.T, notBefore, notAfter time.Time, dnsNames ...string) (certPEM, keyPEM []byte, leaf *x509.Certificate) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -27,14 +35,20 @@ func SelfSigned(t *testing.T, dnsNames ...string) (certPEM, keyPEM []byte, leaf 
 	if err != nil {
 		t.Fatal(err)
 	}
+	keyID := make([]byte, 20)
+	if _, err := rand.Read(keyID); err != nil {
+		t.Fatal(err)
+	}
 	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: dnsNames[0]},
-		DNSNames:     dnsNames,
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SerialNumber:   serial,
+		Subject:        pkix.Name{CommonName: dnsNames[0]},
+		DNSNames:       dnsNames,
+		NotBefore:      notBefore,
+		NotAfter:       notAfter,
+		KeyUsage:       x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:    []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SubjectKeyId:   keyID,
+		AuthorityKeyId: keyID,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
