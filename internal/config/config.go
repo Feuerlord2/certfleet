@@ -6,6 +6,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,11 @@ const (
 	DefaultJitter        = 8 * time.Hour
 	DefaultCheckInterval = time.Hour
 	DropinDir            = "certs.d"
+
+	DefaultWebListen     = "127.0.0.1:9663"
+	DefaultSessionIdle   = 30 * time.Minute
+	DefaultSessionMax    = 12 * time.Hour
+	DefaultRenewCooldown = 10 * time.Minute
 )
 
 type Config struct {
@@ -30,8 +36,28 @@ type Config struct {
 	ACME         []CA          `yaml:"acme"`
 	DNS          []DNSProvider `yaml:"dns"`
 	Renewal      Renewal       `yaml:"renewal"`
+	Web          *Web          `yaml:"web"`
 	Certificates []Certificate `yaml:"certificates"`
 }
+
+// Web enables the built-in UI when present. The password hash is PHC
+// argon2id output from `certfleet hash-password`; a hash is not secret
+// material, so it is exempt from the env-ref rule.
+type Web struct {
+	Listen        string   `yaml:"listen"`
+	PasswordHash  string   `yaml:"password_hash"`
+	TLS           *WebTLS  `yaml:"tls"`
+	SessionIdle   Duration `yaml:"session_idle"`
+	SessionMax    Duration `yaml:"session_max"`
+	RenewCooldown Duration `yaml:"renew_cooldown"`
+}
+
+type WebTLS struct {
+	Cert string `yaml:"cert"`
+	Key  string `yaml:"key"`
+}
+
+func (w *Web) TLSEnabled() bool { return w.TLS != nil }
 
 type CA struct {
 	Name      string `yaml:"name"`
@@ -214,6 +240,20 @@ func (c *Config) applyDefaults() {
 	if c.State == "" {
 		c.State = DefaultState
 	}
+	if c.Web != nil {
+		if c.Web.Listen == "" {
+			c.Web.Listen = DefaultWebListen
+		}
+		if c.Web.SessionIdle == 0 {
+			c.Web.SessionIdle = Duration(DefaultSessionIdle)
+		}
+		if c.Web.SessionMax == 0 {
+			c.Web.SessionMax = Duration(DefaultSessionMax)
+		}
+		if c.Web.RenewCooldown == 0 {
+			c.Web.RenewCooldown = Duration(DefaultRenewCooldown)
+		}
+	}
 	if c.Renewal.Fraction == 0 {
 		c.Renewal.Fraction = DefaultFraction
 	}
@@ -300,6 +340,31 @@ func (c *Config) validate() error {
 	}
 	if c.Renewal.CheckInterval.Std() < time.Minute {
 		add("renewal.check_interval must be at least 1m")
+	}
+
+	if c.Web != nil {
+		if c.Web.PasswordHash == "" {
+			add("web: password_hash is required (generate one with: certfleet hash-password); the UI never runs unauthenticated, loopback included")
+		} else if !strings.HasPrefix(c.Web.PasswordHash, "$argon2id$") {
+			add("web: password_hash must be argon2id PHC output from: certfleet hash-password")
+		}
+		host, _, err := net.SplitHostPort(c.Web.Listen)
+		if err != nil {
+			add("web: listen %q must be host:port", c.Web.Listen)
+		} else if !loopbackHost(host) && c.Web.TLS == nil {
+			add("web: refusing a non-loopback listen address (%s) without TLS; configure web.tls cert and key (bootstrap with: certfleet web-cert) or bind to 127.0.0.1", c.Web.Listen)
+		}
+		if c.Web.TLS != nil && (c.Web.TLS.Cert == "" || c.Web.TLS.Key == "") {
+			add("web: tls requires both cert and key paths")
+		}
+		if c.Web.SessionIdle.Std() <= 0 || c.Web.SessionMax.Std() <= 0 {
+			add("web: session_idle and session_max must be positive")
+		} else if c.Web.SessionIdle.Std() > c.Web.SessionMax.Std() {
+			add("web: session_idle must not exceed session_max")
+		}
+		if c.Web.RenewCooldown.Std() < 0 {
+			add("web: renew_cooldown must not be negative")
+		}
 	}
 
 	certNames := map[string]bool{}
@@ -397,4 +462,15 @@ func (c *Config) Certificate(name string) (*Certificate, bool) {
 // against the same state database.
 func (c *Config) LockPath() string {
 	return c.State + ".lock"
+}
+
+// loopbackHost reports whether a listen host is definitely loopback.
+// Anything unresolvable at validation time (arbitrary hostnames, empty
+// host = all interfaces) counts as non-loopback: fail closed.
+func loopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

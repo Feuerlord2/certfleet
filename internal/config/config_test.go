@@ -203,6 +203,121 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestWebConfig(t *testing.T) {
+	const hash = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
+	withWeb := func(web string) string {
+		return strings.Replace(minimalConfig, "acme:", web+"\nacme:", 1)
+	}
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr string
+		check   func(t *testing.T, c *Config)
+	}{
+		{
+			name: "no web section stays nil",
+			yaml: minimalConfig,
+			check: func(t *testing.T, c *Config) {
+				if c.Web != nil {
+					t.Errorf("Web = %+v, want nil", c.Web)
+				}
+			},
+		},
+		{
+			name: "loopback defaults applied",
+			yaml: withWeb("web:\n  password_hash: " + hash),
+			check: func(t *testing.T, c *Config) {
+				w := c.Web
+				if w.Listen != DefaultWebListen {
+					t.Errorf("listen = %q", w.Listen)
+				}
+				if w.SessionIdle.Std() != DefaultSessionIdle || w.SessionMax.Std() != DefaultSessionMax {
+					t.Errorf("session defaults = %v/%v", w.SessionIdle.Std(), w.SessionMax.Std())
+				}
+				if w.RenewCooldown.Std() != DefaultRenewCooldown {
+					t.Errorf("cooldown = %v", w.RenewCooldown.Std())
+				}
+				if w.TLSEnabled() {
+					t.Error("TLSEnabled must be false without tls section")
+				}
+			},
+		},
+		{
+			name:    "auth mandatory even on loopback",
+			yaml:    withWeb("web:\n  listen: 127.0.0.1:9663"),
+			wantErr: "password_hash is required",
+		},
+		{
+			name:    "hash must be argon2id",
+			yaml:    withWeb("web:\n  password_hash: hunter2"),
+			wantErr: "must be argon2id",
+		},
+		{
+			name:    "non-loopback requires tls",
+			yaml:    withWeb("web:\n  listen: 0.0.0.0:9663\n  password_hash: " + hash),
+			wantErr: "refusing a non-loopback listen address",
+		},
+		{
+			name:    "all-interfaces empty host is non-loopback",
+			yaml:    withWeb("web:\n  listen: \":9663\"\n  password_hash: " + hash),
+			wantErr: "refusing a non-loopback listen address",
+		},
+		{
+			name:    "arbitrary hostname fails closed",
+			yaml:    withWeb("web:\n  listen: certs.internal:9663\n  password_hash: " + hash),
+			wantErr: "refusing a non-loopback listen address",
+		},
+		{
+			name: "non-loopback with tls and auth accepted",
+			yaml: withWeb("web:\n  listen: 0.0.0.0:9663\n  password_hash: " + hash +
+				"\n  tls: {cert: /etc/certfleet/ui.pem, key: /etc/certfleet/ui.key}"),
+			check: func(t *testing.T, c *Config) {
+				if !c.Web.TLSEnabled() {
+					t.Error("TLSEnabled must be true")
+				}
+			},
+		},
+		{
+			name: "ipv6 loopback accepted without tls",
+			yaml: withWeb("web:\n  listen: \"[::1]:9663\"\n  password_hash: " + hash),
+		},
+		{
+			name:    "tls with missing key rejected",
+			yaml:    withWeb("web:\n  password_hash: " + hash + "\n  tls: {cert: /etc/ui.pem}"),
+			wantErr: "requires both cert and key",
+		},
+		{
+			name:    "listen without port rejected",
+			yaml:    withWeb("web:\n  listen: 127.0.0.1\n  password_hash: " + hash),
+			wantErr: "must be host:port",
+		},
+		{
+			name: "idle exceeding max rejected",
+			yaml: withWeb("web:\n  password_hash: " + hash +
+				"\n  session_idle: 24h\n  session_max: 1h"),
+			wantErr: "session_idle must not exceed session_max",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("TEST_CF_TOKEN", "x")
+			cfg, err := parse("certfleet.yaml", []byte(tt.yaml), nil)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.check != nil {
+				tt.check(t, cfg)
+			}
+		})
+	}
+}
+
 func TestLoadWithDropins(t *testing.T) {
 	t.Setenv("TEST_CF_TOKEN", "x")
 	dir := t.TempDir()
