@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/feuerlord2/certfleet/internal/config"
 	_ "github.com/feuerlord2/certfleet/internal/connector/local"
@@ -18,6 +20,7 @@ import (
 	"github.com/feuerlord2/certfleet/internal/engine"
 	"github.com/feuerlord2/certfleet/internal/lockfile"
 	"github.com/feuerlord2/certfleet/internal/store"
+	"github.com/feuerlord2/certfleet/internal/web"
 )
 
 const (
@@ -27,19 +30,21 @@ const (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Stdin, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 const usageText = `usage: certfleet <command> [flags]
 
 commands:
-  init     create the config skeleton and state database
-  add      scaffold a certificate definition in certs.d/
-  issue    obtain configured certificates that are not issued yet, then deploy
-  renew    renew due certificates and converge deployments (cron-friendly)
-  deploy   push stored certificates to their targets without contacting the CA
-  status   show certificate and deployment state (exit 1 if unhealthy)
-  daemon   run the renewal loop until SIGTERM
+  init           create the config skeleton and state database
+  add            scaffold a certificate definition in certs.d/
+  issue          obtain configured certificates that are not issued yet, then deploy
+  renew          renew due certificates and converge deployments (cron-friendly)
+  deploy         push stored certificates to their targets without contacting the CA
+  status         show certificate and deployment state (exit 1 if unhealthy)
+  daemon         run the renewal loop (and the web UI when configured) until SIGTERM
+  hash-password  generate the argon2id hash for web.password_hash
+  web-cert       generate a self-signed bootstrap certificate for the web UI
 
 common flags (each command):
   -config path   config file (default ` + config.DefaultPath + `)
@@ -49,12 +54,12 @@ common flags (each command):
 exit codes: 0 success or nothing to do, 1 operation failed, 2 usage/config error
 `
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(stdin io.Reader, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usageText)
 		return exitUsage
 	}
-	a := &app{stdout: stdout, stderr: stderr}
+	a := &app{stdin: stdin, stdout: stdout, stderr: stderr}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "init":
@@ -80,6 +85,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return a.cmdStatus(rest)
 	case "daemon":
 		return a.cmdDaemon(rest)
+	case "hash-password":
+		return a.cmdHashPassword(rest)
+	case "web-cert":
+		return a.cmdWebCert(rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usageText)
 		return exitOK
@@ -91,6 +100,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 type app struct {
+	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
 
@@ -189,11 +199,59 @@ func (a *app) withEngine(name string, args []string, lock bool, fn func(context.
 	return exitOK
 }
 
+// cmdDaemon runs the renewal loop and, when configured, the web UI. Both
+// share the signal context; a web server failure (e.g. bind error) brings
+// the daemon down rather than leaving it silently UI-less.
 func (a *app) cmdDaemon(args []string) int {
-	return a.withEngine("daemon", args, true, func(ctx context.Context, e *engine.Engine, names []string) error {
-		if len(names) > 0 {
-			return fmt.Errorf("daemon takes no arguments")
+	fs := a.flagSet("daemon")
+	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if err := a.setupLogger(); err != nil {
+		return a.fail(usageError{err})
+	}
+	if len(fs.Args()) > 0 {
+		return a.fail(usageError{fmt.Errorf("daemon takes no arguments")})
+	}
+	cfg, st, cleanup, err := a.open(true)
+	if err != nil {
+		return a.fail(err)
+	}
+	defer cleanup()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	eng := engine.New(cfg, st, a.log)
+	var cooldown time.Duration
+	if cfg.Web != nil {
+		cooldown = cfg.Web.RenewCooldown.Std()
+	}
+	runner := engine.NewRunner(eng, cooldown)
+
+	if cfg.Web == nil {
+		if err := runner.Daemon(runCtx); err != nil {
+			return a.fail(err)
 		}
-		return engine.NewRunner(e, 0).Daemon(ctx)
-	})
+		return exitOK
+	}
+
+	srv, err := web.NewServer(cfg.Web, web.NewViews(eng, st), runner, a.log)
+	if err != nil {
+		return a.fail(err)
+	}
+
+	errCh := make(chan error, 2)
+	go func() { errCh <- srv.ListenAndServe(runCtx) }()
+	go func() { errCh <- runner.Daemon(runCtx) }()
+
+	first := <-errCh
+	cancel()
+	second := <-errCh
+	if err := errors.Join(first, second); err != nil {
+		return a.fail(err)
+	}
+	return exitOK
 }
