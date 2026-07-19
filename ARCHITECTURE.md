@@ -304,6 +304,25 @@ asserts no response ever contains a private-key PEM marker - and that the
 full security-header set (plus `no-store` on authenticated pages) is
 present on every response.
 
+### Deployment hardening
+
+The example systemd unit runs certfleet as a dedicated user under
+`ProtectSystem=strict` with explicit `ReadWritePaths`, an empty capability
+bounding set, kernel/namespace/realtime/syscall restrictions
+(`SystemCallFilter=@system-service`), `MemoryDenyWriteExecute` (safe: pure
+Go, no JIT), and `UMask=0077`. Measured exposure score: **1.5 (OK)** with
+`systemd-analyze security --offline` on systemd 255. Known trade-off,
+documented in the unit: `NoNewPrivileges` rules out sudo-style local
+reload commands, so the hardened unit fits ssh-connector fleets and local
+setups where the certfleet user can perform the reload itself.
+
+CI (and `make check`) gates every change on gofmt, `go vet`, staticcheck,
+gosec, govulncheck, and the race-enabled test suite. gosec suppressions
+are either globally excluded rule classes justified in the Makefile
+(operator-configured paths and commands are the product's domain;
+scaffolded config files are deliberately world-readable because secrets
+are banned from them) or inline `#nosec` annotations with reasons.
+
 ### Revised threat model with the UI
 
 An attacker who hijacks an admin session or learns the admin password

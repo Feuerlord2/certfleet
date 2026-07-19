@@ -38,6 +38,12 @@ renewal:
   jitter: 8h              # random spread so fleets do not renew in lockstep
   check_interval: 1h      # daemon tick
 
+# Built-in web UI, served by the daemon. Uncomment to enable; auth is
+# always required, non-loopback listens additionally require tls.
+# web:
+#   listen: 127.0.0.1:9663
+#   password_hash: ...    # generate with: certfleet hash-password
+
 certificates: []
   # Define certificates here or as drop-ins in certs.d/ (see: certfleet add).
 `

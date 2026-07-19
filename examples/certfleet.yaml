@@ -30,6 +30,18 @@ renewal:
   jitter: 8h            # random spread, so a fleet does not renew at once
   check_interval: 1h    # daemon tick; each tick is idempotent
 
+# Built-in web UI (observation and trigger only), served by the daemon.
+# Auth is always required; a non-loopback listen additionally requires tls.
+web:
+  listen: 127.0.0.1:9663
+  password_hash: $argon2id$...   # generate with: certfleet hash-password
+  # For LAN exposure (bootstrap the pair with: certfleet web-cert):
+  # listen: 0.0.0.0:9663
+  # tls: {cert: /etc/certfleet/ui.pem, key: /etc/certfleet/ui.key}
+  # session_idle: 30m
+  # session_max: 12h
+  # renew_cooldown: 10m
+
 certificates:
   - name: edge-lb
     ca: letsencrypt

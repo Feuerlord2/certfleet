@@ -30,10 +30,13 @@ Information (ARI, RFC 9773) whenever the CA provides it.
 - Verifies after deploying: connects to the configured endpoint, fetches
   the served certificate, and confirms it is the newly issued one,
   retrying for a configurable window.
-- Records every renewal and deployment in the SQLite state file as an
+- Records every renewal and deployment in the SQLite state database as an
   audit trail.
 - Runs as a daemon (systemd) or one-shot from cron; both take a lock so
   they cannot run concurrently.
+- Serves a built-in web UI from the daemon: dashboard, per-certificate
+  audit trail, and exactly two actions (renew now, redeploy). The UI
+  never edits configuration and never displays key material.
 
 ## Install
 
@@ -129,32 +132,101 @@ Rules worth knowing:
   certificate's first domain; the probe retries for `window` (default
   30s) to give reloads time to land.
 
+## Web UI
+
+The daemon serves the UI when a `web:` section is configured:
+
+```
+certfleet hash-password        # paste the output into web.password_hash
+certfleet daemon               # UI on https?://127.0.0.1:9663
+```
+
+The UI observes and triggers, nothing more: a health dashboard, the full
+renewal and deployment history per certificate, and two buttons - "renew
+now" (per-certificate cooldown, default 10m) and "redeploy". Actions run
+through the same engine and lock as the CLI and are recorded in the audit
+trail with trigger `manual`. There is no configuration editing, no
+secret display, and no way to add targets from the browser.
+`GET /healthz` answers unauthenticated with liveness only.
+
+Access patterns, most to least recommended:
+
+- **SSH tunnel (default setup).** Keep `listen: 127.0.0.1:9663` and run
+  `ssh -L 9663:127.0.0.1:9663 certhost`, then browse
+  `http://127.0.0.1:9663`. Password auth still applies.
+- **LAN exposure.** Requires TLS: certfleet refuses to bind non-loopback
+  without it. Bootstrap with `certfleet web-cert` (self-signed), then set
+  `web.tls` and `listen: 0.0.0.0:9663`.
+- Never expose the UI to the public internet.
+
+Login is rate-limited per client IP with exponential backoff; the limiter
+keys on the TCP peer address and deliberately ignores `X-Forwarded-For`,
+so do not put the UI behind a reverse proxy and expect per-client limits.
+Sessions live in memory: restarting the daemon logs you out.
+
+### Let certfleet manage its own UI certificate
+
+The UI reloads its certificate from disk on every TLS handshake, so a
+certfleet-managed certificate for the UI needs no reload command at all:
+
+```yaml
+certificates:
+  - name: certfleet-ui
+    ca: letsencrypt
+    domains: [certs.internal.example.com]
+    challenge: {type: dns-01, dns: cf}
+    deploy:
+      - connector: local
+        files:
+          fullchain: /etc/certfleet/ui.pem
+          key: /etc/certfleet/ui.key
+```
+
+Bootstrap with `certfleet web-cert` so the daemon can start, and the
+first renewal replaces the self-signed pair automatically.
+
 ## Security model
 
 - The state database contains account keys and certificate private keys.
-  It is created 0600 in a 0700 directory; protect and back it up like
-  certbot's /etc/letsencrypt. An attacker with file read on the host gets
-  the keys in either layout - single-file state buys atomicity, one
-  backup path, and redeploy-without-reissue.
+  Because it runs in WAL mode, the state is three files - `state.db` plus
+  the `-wal` and `-shm` sidecars - all created 0600 in a 0700 directory.
+  Protect and back up the whole directory like certbot's /etc/letsencrypt;
+  a backup that misses the `-wal` file loses the latest transactions. An
+  attacker with file read on the host gets the keys in either layout -
+  the single database buys atomicity, one backup path, and
+  redeploy-without-reissue.
 - A fresh private key is generated for every renewal.
-- Key material is never logged.
+- Key material is never logged. The web UI cannot display or export it:
+  its view models contain no key bytes by construction, and a test walks
+  every route asserting no response ever carries a private-key marker.
+- A hijacked web session yields fleet metadata and the ability to trigger
+  renewals/redeploys (bounded by the cooldown) - not keys, not config
+  changes, not command execution.
 - DNS credentials and EAB secrets stay in the environment (systemd
-  `EnvironmentFile`), never in config or database.
+  `EnvironmentFile`), never in config or database. The web password is
+  stored only as an argon2id hash.
+- The example systemd unit ships fully sandboxed (dedicated user,
+  ProtectSystem=strict, empty capability set, syscall filter):
+  `systemd-analyze security` scores it 1.5 "OK".
 
 ## Testing
 
 ```
 make test           # unit and integration tests, no network
+make check          # gofmt, vet, staticcheck, gosec, govulncheck, tests
 make e2e            # end-to-end against letsencrypt/pebble in Docker
 ```
 
 The e2e run exercises real ACME against Pebble, including ARI scheduling
 and renewal with the `replaces` linkage. Pebble validates nothing
-(`PEBBLE_VA_ALWAYS_VALID`), so no DNS or public IP is needed.
+(`PEBBLE_VA_ALWAYS_VALID`), so no DNS or public IP is needed. CI runs
+`make check` plus the race-enabled test suite on every push.
 
 ## What it does not do yet
 
-- No web UI, no metrics, no notifications.
+- No metrics, no notifications.
+- The web UI observes and triggers only - no configuration editing, no
+  multiple users or roles.
 - No vendor connectors beyond `local` and `ssh` (F5, Fortinet, VMware are
   planned; the connector interface exists for exactly that).
 - No per-certificate renewal policy overrides.
